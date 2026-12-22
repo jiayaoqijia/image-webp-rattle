@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Decodes each stream that the oracle wrote and compares with what `image-webp` 0.2.5 decoded. Then writes images
 //! of each layout with this port's encoder, for the oracle to check.
-use webp::{ColorType, EncoderParams, WebPDecoder, WebPEncoder};
+use webp::{ColorType, EncoderParams, UpsamplingMethod, WebPDecodeOptions, WebPDecoder, WebPEncoder};
 
 fn take<'a>(b: &mut &'a [u8]) -> &'a [u8] {
     let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
@@ -28,6 +28,70 @@ fn decode(bytes: &[u8]) -> Option<(bool, u32, u32, Vec<u8>)> {
     d.read_image(&mut buf).ok()?;
     let (w, h) = d.dimensions();
     Some((d.has_alpha(), w, h, buf))
+}
+
+fn decode_with(bytes: &[u8], simple: bool) -> Option<(bool, u32, u32, Vec<u8>)> {
+    let mut options = WebPDecodeOptions::new();
+    if simple {
+        options.lossy_upsampling = UpsamplingMethod::Simple;
+    }
+    let mut d = WebPDecoder::new_with_options(bytes, options).ok()?;
+    let mut buf = vec![0u8; d.output_buffer_size()?];
+    d.read_image(&mut buf).ok()?;
+    let (w, h) = d.dimensions();
+    Some((d.has_alpha(), w, h, buf))
+}
+
+fn record(b: &mut &[u8]) -> Option<(bool, u32, u32, Vec<u8>)> {
+    let ok = b[0];
+    *b = &b[1..];
+    if ok == 1 {
+        let alpha = b[0] == 1;
+        *b = &b[1..];
+        let (w, h) = (u32_at(b), u32_at(b));
+        Some((alpha, w, h, take(b).to_vec()))
+    } else {
+        None
+    }
+}
+
+/// Compares the lossy streams, each with both upsamplings. Returns the streams, those decoded alike, those refused
+/// by both and those that differ.
+fn lossy(path: &str) -> (u32, u32, u32, u32) {
+    let src = std::fs::read(path).unwrap();
+    let mut b = src.as_slice();
+    let (mut total, mut same, mut refused, mut different) = (0, 0, 0, 0);
+    while !b.is_empty() {
+        let webp = take(&mut b);
+        total += 1;
+        let mut k = 0;
+        let mut alike = 0;
+        let mut both_refuse = 0;
+        while k < 2 {
+            let want = record(&mut b);
+            let got = decode_with(webp, k == 1);
+            match (&want, &got) {
+                (None, None) => both_refuse += 1,
+                (Some(a), Some(g)) if a == g => alike += 1,
+                _ => {
+                    if different < 5 {
+                        eprintln!("lossy stream {}, {} upsampling: image-webp {}, port {}", total - 1,
+                            if k == 0 { "bilinear" } else { "simple" },
+                            if want.is_some() { "decodes" } else { "refuses" }, if got.is_some() { "decodes" } else { "refuses" });
+                    }
+                }
+            }
+            k += 1;
+        }
+        if alike == 2 {
+            same += 1;
+        } else if both_refuse == 2 {
+            refused += 1;
+        } else {
+            different += 1;
+        }
+    }
+    (total, same, refused, different)
 }
 
 fn main() {
@@ -109,9 +173,17 @@ fn main() {
     }
     std::fs::write(&args[2], &written).unwrap();
     println!(
-        "{total} streams: {same} decoded as image-webp 0.2.5 decodes them, {refused} refused by both, {different} different; {count} written"
+        "{total} lossless streams: {same} decoded as image-webp 0.2.5 decodes them, {refused} refused by both, {different} different; {count} written"
     );
-    if different != 0 {
+    let mut lossy_different = 0;
+    if args.len() > 3 {
+        let (n, alike, both, differ) = lossy(&args[3]);
+        println!(
+            "{n} lossy streams: {alike} decoded as image-webp 0.2.5 decodes them with both upsamplings, {both} refused by both, {differ} different"
+        );
+        lossy_different = differ;
+    }
+    if different != 0 || lossy_different != 0 {
         std::process::exit(1);
     }
 }

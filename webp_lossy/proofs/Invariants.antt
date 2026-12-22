@@ -1,0 +1,78 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.webp_lossy.crate.given use
+    add_residue-given, dc_value-given, fancy_row-given, predict_dc-given, predict_h-given, predict_tm_block-given,
+    predict_v-given, simple_row-given, unfilter_alpha-given
+from Rattle.webp_lossy.specs use
+    at, ati, cat, dc_value as dc-value-spec, fancy_pixel, gen, residue, rgb, sum, tm, trip, unfiltered
+from RattleGenerated.Prelude use cond, eqb, length, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌
+
+abbrev pub predict_v {𝓁} : predict_v-given {𝓁, _}
+predict_v = record {
+  loop-k = λ now. (now.k ≤ now.total) × (now.total ≡ now.n * now.n)
+    × (now.out ≡ gen now.k (λ j. at now.above.now (j % now.n)));
+  loop-k-measure = λ now. now.total - now.k;
+}
+
+abbrev pub predict_h {𝓁} : predict_h-given {𝓁, _}
+predict_h = record {
+  loop-k = λ now. (now.k ≤ now.total) × (now.total ≡ now.n * now.n)
+    × (now.out ≡ gen now.k (λ j. at now.left.now (j / now.n)));
+  loop-k-measure = λ now. now.total - now.k;
+}
+
+abbrev pub predict_tm_block {𝓁} : predict_tm_block-given {𝓁, _}
+predict_tm_block = record {
+  loop-k = λ now. (now.k ≤ now.total) × (now.total ≡ now.n * now.n)
+    × (now.out ≡ gen now.k (λ j. tm (at now.left.now (j / now.n)) (at now.above.now (j % now.n)) now.corner));
+  loop-k-measure = λ now. now.total - now.k;
+}
+
+abbrev pub dc_value {𝓁} : dc_value-given {𝓁, _}
+dc_value = record {
+  loop-y = λ now. (now.y ≤ now.n) × (now.sum ≡ sum now.y now.left.now) × (now.sum ≤ 255 * now.y)
+    × (now.shf ≡ cond (eqb now.n 8) 2 3);
+  loop-y-measure = λ now. now.n - now.y;
+  loop-x = λ now. (now.x ≤ now.n)
+    × (now.sum ≡ cond now.has_left (sum now.n now.left.now) 0 + sum now.x now.above.now)
+    × (now.sum ≤ 255 * now.n + 255 * now.x) × (now.shf ≡ cond (eqb now.n 8) 2 3 + cond now.has_left 1 0);
+  loop-x-measure = λ now. now.n - now.x;
+}
+
+abbrev pub predict_dc {𝓁} : predict_dc-given {𝓁, _}
+predict_dc = record {
+  loop-k = λ now. (now.k ≤ now.total) × (now.total ≡ now.n * now.n)
+    × (now.v ≡ dc-value-spec now.n now.above.now now.left.now now.has_above now.has_left)
+    × (now.out ≡ gen now.k (λ j. dc-value-spec now.n now.above.now now.left.now now.has_above now.has_left));
+  loop-k-measure = λ now. now.total - now.k;
+}
+
+abbrev pub add_residue {𝓁} : add_residue-given {𝓁, _}
+add_residue = record {
+  loop-k = λ now. (now.k ≤ 16) × (now.out ≡ gen now.k (λ j. residue (at now.pred.now j) (ati now.res.now j)));
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub fancy_row {𝓁} : fancy_row-given {𝓁, _}
+fancy_row = record {
+  loop-x = λ now. (now.x ≤ now.w) × (now.w ≡ length now.y.now) × (now.cw ≡ (now.w + 1) / 2)
+    × (now.out ≡ cat now.x (λ j. fancy_pixel now.y.now now.u_near.now now.u_far.now now.v_near.now now.v_far.now j));
+  loop-x-measure = λ now. now.w - now.x;
+}
+
+abbrev pub simple_row {𝓁} : simple_row-given {𝓁, _}
+simple_row = record {
+  loop-x = λ now. (now.x ≤ now.w) × (now.w ≡ length now.y.now)
+    × (now.out ≡ cat now.x (λ j. trip (rgb (at now.y.now j) (at now.u.now (j / 2)) (at now.v.now (j / 2)))));
+  loop-x-measure = λ now. now.w - now.x;
+}
+
+abbrev pub unfilter_alpha {𝓁} : unfilter_alpha-given {𝓁, _}
+unfilter_alpha = record {
+  loop-k = λ now. (now.k ≤ now.n) × (now.n ≡ length now.data.now) × (length now.out ≡ now.k)
+    × (now.out ≡ unfiltered now.method now.width now.data.now now.k);
+  loop-k-measure = λ now. now.n - now.k;
+}

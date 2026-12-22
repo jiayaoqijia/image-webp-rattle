@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "@rattle//library/std",
         "//webp",
+        "//webp_lossy",
         "//webp_transform",
     ],
 )

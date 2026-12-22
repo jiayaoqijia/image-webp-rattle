@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "@rattle//library/std",
         "//webp_codes",
+        "//webp_lossy",
         "//webp_transform",
     ],
 )

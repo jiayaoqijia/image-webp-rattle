@@ -8,18 +8,20 @@
 use image_webp::{ColorType, EncoderParams, WebPDecoder, WebPEncoder};
 use std::io::{Cursor, Read, Write};
 
-struct Rng(u64);
+mod lossy;
+
+pub(crate) struct Rng(pub(crate) u64);
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
-    fn coin(&mut self, k: u64) -> bool {
+    pub(crate) fn coin(&mut self, k: u64) -> bool {
         self.below(k) == 0
     }
 }
@@ -456,7 +458,7 @@ fn riff(vp8l: &[u8]) -> Vec<u8> {
 }
 
 /// Pixels with runs and repeats, from a few colors or from noise.
-fn content(rng: &mut Rng, n: usize) -> Vec<[u8; 4]> {
+pub(crate) fn content(rng: &mut Rng, n: usize) -> Vec<[u8; 4]> {
     let few = rng.coin(2);
     let palette: Vec<[u8; 4]> = (0..1 + rng.below(6)).map(|_| [0u8; 4].map(|_| rng.below(256) as u8)).collect();
     let mut out = Vec::new();
@@ -557,7 +559,7 @@ fn decode(bytes: &[u8]) -> Option<(bool, u32, u32, Vec<u8>)> {
     Some((d.has_alpha(), w, h, buf))
 }
 
-fn put(out: &mut Vec<u8>, data: &[u8]) {
+pub(crate) fn put(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out.extend_from_slice(data);
 }
@@ -576,6 +578,16 @@ fn u32_at(b: &mut &[u8]) -> u32 {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("example") {
+        lossy::example();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("lossy") {
+        let count = std::env::args().nth(2).map(|n| n.parse().unwrap()).unwrap_or(4000);
+        let seed = std::env::args().nth(3).map(|n| n.parse().unwrap()).unwrap_or(0);
+        std::io::stdout().write_all(&lossy::streams(count, seed)).unwrap();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("check") {
         let mut input = Vec::new();
         std::io::stdin().read_to_end(&mut input).unwrap();

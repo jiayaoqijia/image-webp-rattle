@@ -26,10 +26,32 @@ each length and distance prefix code, the distance of each distance code in an i
 short codes and the plain ones, never below 1), the slot of a color in a color cache of 2 to 2048 entries, and the size
 of a subsampled image.
 
+**The arithmetic of lossy images is RFC 6386's, computed as the crate computes it.** In
+[`webp_lossy`](webp_lossy/src/lib.rt):
+
+- `bool_step` decodes one bit of the boolean decoder from its value, range and count, and normalises the range, as
+  section 7 says. Its `requires` asks for a range of 128 to 255 and a count of 0 to 63, which the decoder keeps.
+- `iwht4x4` and `idct4x4` are the inverse transforms of section 14, with the crate's wrapping 32-bit arithmetic and its
+  constants 20091 and 35468.
+- The ten predictions of a 4 × 4 subblock, from the 13 pixels on its edge, and the four of a 16 × 16 luma or 8 × 8
+  chroma block, as section 12 says, with the crate's shifts for DC and 128 with no neighbour. `add_residue` adds the
+  residue and clamps.
+- `simple_segment`, `subblock_filter` and `macroblock_filter` are the loop filters of section 15 on the eight pixels
+  across an edge, with their tests of the edge, the interior and high variance.
+- `yuv_to_rgb` is the crate's fixed-point conversion, and `fancy_row` and `simple_row` give a row of RGB with its
+  bilinear (9, 3, 3, 1) and its simple upsampling.
+- `unfilter_alpha` undoes the horizontal, vertical and gradient filters of an alpha plane, modulo 256.
+
+Each contract states the whole result, as a function of the inputs, in [`webp_lossy/specs`](webp_lossy/specs/Lib.antt).
+
 **Every program that Bazel builds here has no undefined behaviour, whatever its input.** Those are the ones in
 `example`, `tests/vector_test` and `bench`. None reads or writes out of bounds, or uses freed or uninitialised memory.
 
-- The proof covers a program with every crate below it: `webp`, the two proved libraries and Rattle's standard library.
+- The proof covers a program with every crate below it: `webp`, the three proved libraries and Rattle's standard
+  library. Where `webp/src` calls a proved function, the proof shows that it meets the function's `requires`: a block
+  as long as the prediction needs, chroma rows as long as half the luma row, a width of at least 1 for the alpha plane.
+  The decoder tests the range and the count before each step of `bool_step`; the test never fails, and only says what
+  the decoder keeps.
 - It reaches down to the x86-64 executable.
 - No crate here has `unsafe` code, calls foreign code, sets `proved = False`, lists modules as `unproved` or adds an
   axiom.
@@ -42,6 +64,7 @@ A program of yours that uses the library needs its own build, and gets its own p
 |:--|:--|
 | Does the decoder give the pixels that the file holds? | The parts above are proved. The RIFF header, the bit reader, the Huffman codes, the reading of code lengths, the entropy-coded pixels, the copies and the color cache are Rust in Rattle's dialect with no contract. 3,000 streams are compared with `image-webp` 0.2.5 |
 | Does the decoder refuse what `image-webp` refuses? | Tested on the same streams, a fifth of which are damaged: both refuse the same ones |
+| Does the lossy decoder give the pixels that the file holds? | The arithmetic above is proved. The VP8 frame header, the loading of bytes into the boolean decoder, the segments, quantizers and filter parameters, the partitions, the trees of the modes and tokens with their contexts, dequantization in zigzag order, the borders of each macroblock, the order of the loop filter and the reading of the VP8X and ALPH chunks are Rust in Rattle's dialect with no contract. 4,000 streams in the quickstart, and 100,000 more, are compared with `image-webp` 0.2.5 with both upsamplings, a sixth of them damaged: none different |
 | Does the encoder write a file that holds its pixels? | Tested: `image-webp` 0.2.5 reads back all 400 images that the tests write, and the benchmark's stream has the crate's length |
 | Does `webp/src` ever panic? | Nothing proves that it doesn't. In the dialect a panic, such as an overflow, aborts the program, and that is safe. None happened in the tests |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |
@@ -49,8 +72,10 @@ A program of yours that uses the library needs its own build, and gets its own p
 
 ## What the proofs rest on
 
-- **The definitions** in `webp_transform/specs` and `webp_codes/specs`, and
-  [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649) as they read it.
+- **The definitions** in `webp_transform/specs`, `webp_codes/specs` and `webp_lossy/specs`, and
+  [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649) and [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386) as they
+  read them. Where `image-webp` differs from RFC 6386, as in the shifts of DC for chroma and its fixed-point color
+  conversion, the definitions follow the crate.
 - **The contracts.** A proof shows that the code does what they say, not that they say what you want.
 - **AnTT**, which checks the proofs. It is new.
 - **Rattle's front end**, which turns the source into the form that the proofs are about, with the desugaring of the

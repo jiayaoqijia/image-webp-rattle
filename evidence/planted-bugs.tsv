@@ -16,3 +16,47 @@ distance gives 0 for a short one	webp_codes	refused	yes	open goal returns of dis
 cache_index keeps one bit more	webp_codes	refused	yes	open goal returns of cache_index
 subsample rounds down	webp_codes	refused	yes	open goal overflow_sub-result of subsample
 harmless twin: ungreen same code, other spelling	webp_transform	accepted	no	the twin: the same code written otherwise, which must be accepted
+bool_step drops the 1 of the split	webp_lossy	refused	yes	open goal returns of bool_step
+bool_step reads a 1 only above the split	webp_lossy	refused	yes	open goal returns of bool_step
+norm_shift shifts 16 to 31 by 4	webp_lossy	refused	yes	open goal returns of norm_shift
+iwht_col swaps the last difference	webp_lossy	refused	yes	open goal returns of iwht_col
+iwht_row rounds with 4	webp_lossy	refused	yes	open goal returns of iwht_row
+idct_col adds for the third row	webp_lossy	refused	yes	open goal returns of idct_col
+idct_row rounds the last with 3	webp_lossy	refused	yes	open goal returns of idct_row
+avg3 rounds with 1	webp_lossy	refused	yes	open goal returns of avg3
+avg2 rounds down	webp_lossy	refused	yes	open goal returns of avg2
+predict_dc4 rounds with 3	webp_lossy	refused	yes	open goal returns of predict_dc4
+predict_ve last pixel	webp_lossy	refused	yes	open goal returns of predict_ve
+predict_he last pixel	webp_lossy	refused	yes	open goal returns of predict_he
+predict_ld last pixel	webp_lossy	refused	yes	open goal returns of predict_ld
+predict_rd bottom left	webp_lossy	refused	yes	open goal returns of predict_rd
+predict_vr third row	webp_lossy	refused	yes	open goal returns of predict_vr
+predict_vl third row	webp_lossy	refused	yes	open goal returns of predict_vl
+predict_hd bottom left	webp_lossy	refused	yes	open goal returns of predict_hd
+predict_hu third row	webp_lossy	refused	yes	open goal returns of predict_hu
+predict_tm corner of the last pixel	webp_lossy	refused	yes	open goal returns of predict_tm
+tm clamps at 254	webp_lossy	refused	yes	open goal returns of tm
+predict_v shifts the row	webp_lossy	refused	yes	open goal loop-k-preserved of predict_v
+predict_h halves the row	webp_lossy	refused	yes	open goal loop-k-preserved of predict_h
+predict_tm_block corner from above	webp_lossy	refused	yes	open goal loop-k-preserved of predict_tm_block
+dc_value shifts 8 by 3	webp_lossy	refused	yes	open goal loop-y-init of dc_value
+dc_value with no side is 127	webp_lossy	refused	yes	open goal returns of dc_value
+add_residue clamps at 254	webp_lossy	refused	yes	open goal loop-k-preserved of add_residue
+clip keeps 7 bits	webp_lossy	refused	yes	open goal returns of clip
+yuv_to_rgb red offset	webp_lossy	refused	yes	open goal returns of yuv_to_rgb
+yuv_to_rgb green from u	webp_lossy	refused	yes	open goal returns of yuv_to_rgb
+fancy rounds with 7	webp_lossy	refused	yes	open goal returns of fancy
+beside keeps an even pixel's own sample	webp_lossy	refused	yes	open goal returns of beside
+fancy_row swaps near and far	webp_lossy	refused	no	the hand-written step of its loop no longer fits the code: a type mismatch, not an open goal, so it is not counted
+simple_row swaps u and v	webp_lossy	refused	yes	open goal loop-x-preserved of simple_row
+unfilter_alpha horizontal first column from the left	webp_lossy	refused	yes	open goal loop-k-preserved of unfilter_alpha
+unfilter_alpha vertical first row from above	webp_lossy	refused	yes	open goal loop-k-preserved of unfilter_alpha
+unfilter_alpha gradient corner	webp_lossy	refused	yes	open goal loop-k-preserved of unfilter_alpha
+simple_ok quarters the outer difference	webp_lossy	refused	yes	open goal returns of simple_ok
+common_adjust rounds p0 with 4	webp_lossy	refused	yes	open goal returns of common_adjust
+interior_ok compares q0 with p0	webp_lossy	refused	yes	open goal returns of interior_ok
+high_variance counts the threshold	webp_lossy	refused	yes	open goal returns of high_variance
+subblock_filter quarters the outer step	webp_lossy	refused	yes	open goal returns of subblock_filter
+macroblock_filter rounds the middle tap with 64	webp_lossy	refused	yes	open goal returns of macroblock_filter
+harmless twin: beside at the right edge names m	webp_lossy	accepted	no	the twin: the same code written otherwise, which must be accepted
+harmless twin: tm adds above first	webp_lossy	accepted	no	the twin: the same code written otherwise, which must be accepted

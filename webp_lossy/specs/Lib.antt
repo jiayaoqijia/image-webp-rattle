@@ -1,0 +1,427 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The arithmetic of lossy WebP: VP8 key frames as RFC 6386 defines them, computed as image-webp 0.2.5 computes them.
+-- Pixels are numbers; the signed values of the filters and the transforms are integers. `at d i` is item i of d, or
+-- 0 past its end.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, min, not, pos, true, ℕ, ℤ, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌^◌, ◌||◌, ◌∷◌, ◌≤◌, ◌≤ℤ◌
+from RattleIntegers.Integer use floor_div, ltb_ℤ, magnitude, negsuc
+from Rattle.core.specs.Numbers.Int use wrapped
+from native.List use get_or, replicate, set
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at d i = get_or d i 0
+
+abbrev pub ati : List ℤ → ℕ → ℤ
+ati d i = get_or d i (pos 0)
+
+-- v clamped to lo ..= hi.
+abbrev pub clamp : ℤ → ℤ → ℤ → ℤ
+clamp lo hi v = cond (ltb_ℤ v lo) lo (cond (ltb_ℤ hi v) hi v)
+
+-- The clamp of the loop filters, to a signed byte.
+abbrev pub c : ℤ → ℤ
+c v = clamp (negsuc 127) (pos 127) v
+
+-- A pixel as a signed value, and back.
+abbrev pub sg : ℕ → ℤ
+sg v = pos v -ℤ pos 128
+
+abbrev pub us : ℤ → ℕ
+us v = magnitude (c v +ℤ pos 128)
+
+-- An arithmetic shift right, which rounds down.
+abbrev pub shr : ℤ → ℕ → ℤ
+shr a n = floor_div a (2 ^ n)
+
+abbrev pub dist : ℕ → ℕ → ℕ
+dist x y = (x - y) + (y - x)
+
+-- ---- The loop filters (RFC 6386 section 15), on p3 p2 p1 p0 q0 q1 q2 q3 at 0 to 7
+
+abbrev pub simple_ok : ℕ → List ℕ → Bool
+simple_ok limit p = leb (dist (at p 3) (at p 4) * 2 + dist (at p 2) (at p 5) / 2) limit
+
+-- The filter value before its rounding: 3 (q0 - p0), and p1 - q1 if the outer taps are used, each clamped.
+abbrev pub base : Bool → List ℕ → ℤ
+base outer p =
+    c (cond outer (c (sg (at p 2) -ℤ sg (at p 5))) (pos 0) +ℤ pos 3 *ℤ (sg (at p 4) -ℤ sg (at p 3)))
+
+abbrev pub adj_a : Bool → List ℕ → ℤ
+adj_a outer p = shr (c (base outer p +ℤ pos 4)) 3
+
+abbrev pub adj_b : Bool → List ℕ → ℤ
+adj_b outer p = shr (c (base outer p +ℤ pos 3)) 3
+
+-- q0 less a, then p0 plus b.
+abbrev pub adjusted : Bool → List ℕ → List ℕ
+adjusted outer p =
+    set (set p 4 (us (sg (at p 4) -ℤ adj_a outer p))) 3 (us (sg (at p 3) +ℤ adj_b outer p))
+
+abbrev pub simple_segment : ℕ → List ℕ → List ℕ
+simple_segment limit p = cond (simple_ok limit p) (adjusted true p) p
+
+abbrev pub interior_ok : ℕ → List ℕ → Bool
+interior_ok i p =
+    leb (dist (at p 0) (at p 1)) i && leb (dist (at p 1) (at p 2)) i && leb (dist (at p 2) (at p 3)) i
+    && leb (dist (at p 7) (at p 6)) i && leb (dist (at p 6) (at p 5)) i && leb (dist (at p 5) (at p 4)) i
+
+abbrev pub should_filter : ℕ → ℕ → List ℕ → Bool
+should_filter interior edge p = simple_ok edge p && interior_ok interior p
+
+-- High edge variance.
+abbrev pub hev : ℕ → List ℕ → Bool
+hev t p = ltb t (dist (at p 2) (at p 3)) || ltb t (dist (at p 5) (at p 4))
+
+-- Inside a macroblock: p0 and q0, and without high variance p1 and q1 by half the adjustment, rounded.
+abbrev pub subblock_filter : ℕ → ℕ → ℕ → List ℕ → List ℕ
+subblock_filter t interior edge p =
+    cond (should_filter interior edge p)
+        (cond (hev t p) (adjusted true p)
+            (let a = shr (adj_a false p +ℤ pos 1) 1 in
+             set (set (adjusted false p) 5 (us (sg (at p 5) -ℤ a))) 2 (us (sg (at p 2) +ℤ a))))
+        p
+
+-- Between macroblocks without high variance: three pairs of pixels, by 27, 18 and 9 / 128 of the filter value.
+abbrev pub wide_a : ℕ → List ℕ → ℤ
+wide_a k p = c (shr (pos k *ℤ base true p +ℤ pos 63) 7)
+
+abbrev pub widened : List ℕ → List ℕ
+widened p =
+    set (set (set (set (set (set p
+        4 (us (sg (at p 4) -ℤ wide_a 27 p)))
+        3 (us (sg (at p 3) +ℤ wide_a 27 p)))
+        5 (us (sg (at p 5) -ℤ wide_a 18 p)))
+        2 (us (sg (at p 2) +ℤ wide_a 18 p)))
+        6 (us (sg (at p 6) -ℤ wide_a 9 p)))
+        1 (us (sg (at p 1) +ℤ wide_a 9 p))
+
+abbrev pub macroblock_filter : ℕ → ℕ → ℕ → List ℕ → List ℕ
+macroblock_filter t interior edge p =
+    cond (should_filter interior edge p) (cond (hev t p) (adjusted true p) (widened p)) p
+
+-- ---- The inverse transforms (RFC 6386 section 14), with i32 arithmetic that wraps
+
+abbrev pub w32 : ℤ → ℤ
+w32 x = wrapped 32 x
+
+abbrev pub iwht_col : List ℤ → ℕ → List ℤ
+iwht_col b i =
+    let a1 = w32 (ati b i +ℤ ati b (12 + i)) in
+    let b1 = w32 (ati b (4 + i) +ℤ ati b (8 + i)) in
+    let c1 = w32 (ati b (4 + i) -ℤ ati b (8 + i)) in
+    let d1 = w32 (ati b i -ℤ ati b (12 + i)) in
+    set (set (set (set b i (w32 (a1 +ℤ b1))) (4 + i) (w32 (c1 +ℤ d1))) (8 + i) (w32 (a1 -ℤ b1))) (12 + i)
+        (w32 (d1 -ℤ c1))
+
+abbrev pub iwht_row : List ℤ → ℕ → List ℤ
+iwht_row b i =
+    let k = 4 * i in
+    let a1 = w32 (ati b k +ℤ ati b (k + 3)) in
+    let b1 = w32 (ati b (k + 1) +ℤ ati b (k + 2)) in
+    let c1 = w32 (ati b (k + 1) -ℤ ati b (k + 2)) in
+    let d1 = w32 (ati b k -ℤ ati b (k + 3)) in
+    set (set (set (set b k (shr (w32 (w32 (a1 +ℤ b1) +ℤ pos 3)) 3)) (k + 1) (shr (w32 (w32 (c1 +ℤ d1) +ℤ pos 3)) 3))
+        (k + 2) (shr (w32 (w32 (a1 -ℤ b1) +ℤ pos 3)) 3)) (k + 3) (shr (w32 (w32 (d1 -ℤ c1) +ℤ pos 3)) 3)
+
+abbrev pub iwht : List ℤ → List ℤ
+iwht b = iwht_row (iwht_row (iwht_row (iwht_row (iwht_col (iwht_col (iwht_col (iwht_col b 0) 1) 2) 3) 0) 1) 2) 3
+
+-- x k / 65536, rounded down.
+abbrev pub mulk : ℤ → ℕ → ℤ
+mulk x k = shr (x *ℤ pos k) 16
+
+-- One pass on x0 x1 x2 x3: a1 = x0 + x2, b1 = x0 - x2, c1 and d1 from x1 and x3 by sqrt 2 sin and cos of pi / 8.
+abbrev pub pass_a : ℤ → ℤ → ℤ
+pass_a x0 x2 = x0 +ℤ x2
+
+abbrev pub pass_b : ℤ → ℤ → ℤ
+pass_b x0 x2 = x0 -ℤ x2
+
+abbrev pub pass_c : ℤ → ℤ → ℤ
+pass_c x1 x3 = mulk x1 35468 -ℤ (x3 +ℤ mulk x3 20091)
+
+abbrev pub pass_d : ℤ → ℤ → ℤ
+pass_d x1 x3 = (x1 +ℤ mulk x1 20091) +ℤ mulk x3 35468
+
+abbrev pub idct_col : List ℤ → ℕ → List ℤ
+idct_col b i =
+    let x0 = ati b i in
+    let x1 = ati b (4 + i) in
+    let x2 = ati b (8 + i) in
+    let x3 = ati b (12 + i) in
+    set (set (set (set b
+        i (w32 (pass_a x0 x2 +ℤ pass_d x1 x3)))
+        (4 + i) (w32 (pass_b x0 x2 +ℤ pass_c x1 x3)))
+        (12 + i) (w32 (pass_a x0 x2 -ℤ pass_d x1 x3)))
+        (8 + i) (w32 (pass_b x0 x2 -ℤ pass_c x1 x3))
+
+abbrev pub idct_row : List ℤ → ℕ → List ℤ
+idct_row b i =
+    let k = 4 * i in
+    let x0 = ati b k in
+    let x1 = ati b (k + 1) in
+    let x2 = ati b (k + 2) in
+    let x3 = ati b (k + 3) in
+    set (set (set (set b
+        k (w32 (shr (pass_a x0 x2 +ℤ pass_d x1 x3 +ℤ pos 4) 3)))
+        (k + 3) (w32 (shr (pass_a x0 x2 -ℤ pass_d x1 x3 +ℤ pos 4) 3)))
+        (k + 1) (w32 (shr (pass_b x0 x2 +ℤ pass_c x1 x3 +ℤ pos 4) 3)))
+        (k + 2) (w32 (shr (pass_b x0 x2 -ℤ pass_c x1 x3 +ℤ pos 4) 3))
+
+abbrev pub idct : List ℤ → List ℤ
+idct b = idct_row (idct_row (idct_row (idct_row (idct_col (idct_col (idct_col (idct_col b 0) 1) 2) 3) 0) 1) 2) 3
+
+-- ---- The boolean decoder (RFC 6386 section 7.3)
+
+abbrev pub norm_shift : ℕ → ℕ
+norm_shift r =
+    cond (leb 128 r) 0 (cond (leb 64 r) 1 (cond (leb 32 r) 2 (cond (leb 16 r) 3
+    (cond (leb 8 r) 4 (cond (leb 4 r) 5 (cond (leb 2 r) 6 7))))))
+
+-- The split of the range by the probability of a 0, in 8-bit fixed point.
+abbrev pub split : ℕ → ℕ → ℕ
+split range prob = 1 + (range - 1) * prob / 256
+
+-- The bit, then the value, the range and the count of bits after it.
+abbrev pub bool_step : ℕ → ℕ → ℤ → ℕ → Bool × ℕ × ℕ × ℤ
+bool_step value range count prob =
+    let big = split range prob * 2 ^ magnitude count % 2 ^ 64 in
+    cond (leb big value)
+        (let r = range - split range prob in
+         (true, value - big, r * 2 ^ norm_shift r % 2 ^ 32, count -ℤ pos (norm_shift r)))
+        (let r = split range prob in
+         (false, value, r * 2 ^ norm_shift r % 2 ^ 32, count -ℤ pos (norm_shift r)))
+
+-- ---- Lists built item by item
+
+-- The items f 0, f 1, ..., f (k - 1).
+abbrev pub gen : ℕ → (ℕ → ℕ) → List ℕ
+gen zero f = []
+gen (suc k) f = gen k f ++ [ f k ]
+
+-- The lists f 0, f 1, ..., f (k - 1), one after another.
+abbrev pub cat : ℕ → (ℕ → List ℕ) → List ℕ
+cat zero f = []
+cat (suc k) f = cat k f ++ f k
+
+-- The sum of the first k items.
+abbrev pub sum : ℕ → List ℕ → ℕ
+sum zero d = 0
+sum (suc k) d = sum k d + at d k
+
+-- ---- Intra prediction (RFC 6386 section 12.3). e is the edge l3 l2 l1 l0 P a0 ... a7 at 0 to 12.
+
+abbrev pub avg3 : ℕ → ℕ → ℕ → ℕ
+avg3 l t r = (l + 2 * t + r + 2) / 4
+
+abbrev pub avg2 : ℕ → ℕ → ℕ
+avg2 a b = (a + b + 1) / 2
+
+-- TrueMotion, clamped to 0 ..= 255: the subtraction stops at 0.
+abbrev pub tm : ℕ → ℕ → ℕ → ℕ
+tm left above corner = min 255 ((left + above) - corner)
+
+-- DC: the rounded mean of a0 ... a3 and l0 ... l3.
+abbrev pub predict_dc4 : List ℕ → List ℕ
+predict_dc4 e =
+    replicate 16
+        ((at e 5 + at e 6 + at e 7 + at e 8 + at e 3 + at e 2 + at e 1 + at e 0 + 4) / 8)
+
+-- VE: each column from the three pixels above it.
+abbrev pub predict_ve : List ℕ → List ℕ
+predict_ve e = [
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9) ]
+
+-- HE: each row from the three pixels left of it.
+abbrev pub predict_he : List ℕ → List ℕ
+predict_he e = [
+    avg3 (at e 4) (at e 3) (at e 2), avg3 (at e 4) (at e 3) (at e 2),
+    avg3 (at e 4) (at e 3) (at e 2), avg3 (at e 4) (at e 3) (at e 2),
+    avg3 (at e 3) (at e 2) (at e 1), avg3 (at e 3) (at e 2) (at e 1),
+    avg3 (at e 3) (at e 2) (at e 1), avg3 (at e 3) (at e 2) (at e 1),
+    avg3 (at e 2) (at e 1) (at e 0), avg3 (at e 2) (at e 1) (at e 0),
+    avg3 (at e 2) (at e 1) (at e 0), avg3 (at e 2) (at e 1) (at e 0),
+    avg3 (at e 1) (at e 0) (at e 0), avg3 (at e 1) (at e 0) (at e 0),
+    avg3 (at e 1) (at e 0) (at e 0), avg3 (at e 1) (at e 0) (at e 0) ]
+
+-- LD: down and to the left.
+abbrev pub predict_ld : List ℕ → List ℕ
+predict_ld e = [
+    avg3 (at e 5) (at e 6) (at e 7), avg3 (at e 6) (at e 7) (at e 8),
+    avg3 (at e 7) (at e 8) (at e 9), avg3 (at e 8) (at e 9) (at e 10),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9),
+    avg3 (at e 8) (at e 9) (at e 10), avg3 (at e 9) (at e 10) (at e 11),
+    avg3 (at e 7) (at e 8) (at e 9), avg3 (at e 8) (at e 9) (at e 10),
+    avg3 (at e 9) (at e 10) (at e 11), avg3 (at e 10) (at e 11) (at e 12),
+    avg3 (at e 8) (at e 9) (at e 10), avg3 (at e 9) (at e 10) (at e 11),
+    avg3 (at e 10) (at e 11) (at e 12), avg3 (at e 11) (at e 12) (at e 12) ]
+
+-- RD: down and to the right.
+abbrev pub predict_rd : List ℕ → List ℕ
+predict_rd e = [
+    avg3 (at e 3) (at e 4) (at e 5), avg3 (at e 4) (at e 5) (at e 6),
+    avg3 (at e 5) (at e 6) (at e 7), avg3 (at e 6) (at e 7) (at e 8),
+    avg3 (at e 2) (at e 3) (at e 4), avg3 (at e 3) (at e 4) (at e 5),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg3 (at e 1) (at e 2) (at e 3), avg3 (at e 2) (at e 3) (at e 4),
+    avg3 (at e 3) (at e 4) (at e 5), avg3 (at e 4) (at e 5) (at e 6),
+    avg3 (at e 0) (at e 1) (at e 2), avg3 (at e 1) (at e 2) (at e 3),
+    avg3 (at e 2) (at e 3) (at e 4), avg3 (at e 3) (at e 4) (at e 5) ]
+
+-- VR: vertical, to the right.
+abbrev pub predict_vr : List ℕ → List ℕ
+predict_vr e = [
+    avg2 (at e 4) (at e 5), avg2 (at e 5) (at e 6),
+    avg2 (at e 6) (at e 7), avg2 (at e 7) (at e 8),
+    avg3 (at e 3) (at e 4) (at e 5), avg3 (at e 4) (at e 5) (at e 6),
+    avg3 (at e 5) (at e 6) (at e 7), avg3 (at e 6) (at e 7) (at e 8),
+    avg3 (at e 2) (at e 3) (at e 4), avg2 (at e 4) (at e 5),
+    avg2 (at e 5) (at e 6), avg2 (at e 6) (at e 7),
+    avg3 (at e 1) (at e 2) (at e 3), avg3 (at e 3) (at e 4) (at e 5),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7) ]
+
+-- VL: vertical, to the left.
+abbrev pub predict_vl : List ℕ → List ℕ
+predict_vl e = [
+    avg2 (at e 5) (at e 6), avg2 (at e 6) (at e 7),
+    avg2 (at e 7) (at e 8), avg2 (at e 8) (at e 9),
+    avg3 (at e 5) (at e 6) (at e 7), avg3 (at e 6) (at e 7) (at e 8),
+    avg3 (at e 7) (at e 8) (at e 9), avg3 (at e 8) (at e 9) (at e 10),
+    avg2 (at e 6) (at e 7), avg2 (at e 7) (at e 8),
+    avg2 (at e 8) (at e 9), avg3 (at e 9) (at e 10) (at e 11),
+    avg3 (at e 6) (at e 7) (at e 8), avg3 (at e 7) (at e 8) (at e 9),
+    avg3 (at e 8) (at e 9) (at e 10), avg3 (at e 10) (at e 11) (at e 12) ]
+
+-- HD: horizontal, downward.
+abbrev pub predict_hd : List ℕ → List ℕ
+predict_hd e = [
+    avg2 (at e 3) (at e 4), avg3 (at e 3) (at e 4) (at e 5),
+    avg3 (at e 4) (at e 5) (at e 6), avg3 (at e 5) (at e 6) (at e 7),
+    avg2 (at e 2) (at e 3), avg3 (at e 2) (at e 3) (at e 4),
+    avg2 (at e 3) (at e 4), avg3 (at e 3) (at e 4) (at e 5),
+    avg2 (at e 1) (at e 2), avg3 (at e 1) (at e 2) (at e 3),
+    avg2 (at e 2) (at e 3), avg3 (at e 2) (at e 3) (at e 4),
+    avg2 (at e 0) (at e 1), avg3 (at e 0) (at e 1) (at e 2),
+    avg2 (at e 1) (at e 2), avg3 (at e 1) (at e 2) (at e 3) ]
+
+-- HU: horizontal, upward.
+abbrev pub predict_hu : List ℕ → List ℕ
+predict_hu e = [
+    avg2 (at e 3) (at e 2), avg3 (at e 3) (at e 2) (at e 1),
+    avg2 (at e 2) (at e 1), avg3 (at e 2) (at e 1) (at e 0),
+    avg2 (at e 2) (at e 1), avg3 (at e 2) (at e 1) (at e 0),
+    avg2 (at e 1) (at e 0), avg3 (at e 1) (at e 0) (at e 0),
+    avg2 (at e 1) (at e 0), avg3 (at e 1) (at e 0) (at e 0),
+    at e 0, at e 0,
+    at e 0, at e 0,
+    at e 0, at e 0 ]
+
+-- TM: left plus above less the corner, clamped.
+abbrev pub predict_tm : List ℕ → List ℕ
+predict_tm e = [
+    tm (at e 3) (at e 5) (at e 4), tm (at e 3) (at e 6) (at e 4),
+    tm (at e 3) (at e 7) (at e 4), tm (at e 3) (at e 8) (at e 4),
+    tm (at e 2) (at e 5) (at e 4), tm (at e 2) (at e 6) (at e 4),
+    tm (at e 2) (at e 7) (at e 4), tm (at e 2) (at e 8) (at e 4),
+    tm (at e 1) (at e 5) (at e 4), tm (at e 1) (at e 6) (at e 4),
+    tm (at e 1) (at e 7) (at e 4), tm (at e 1) (at e 8) (at e 4),
+    tm (at e 0) (at e 5) (at e 4), tm (at e 0) (at e 6) (at e 4),
+    tm (at e 0) (at e 7) (at e 4), tm (at e 0) (at e 8) (at e 4) ]
+
+-- A block of n x n, row after row: V copies the row above, H the column to the left, TM adds them less the corner.
+abbrev pub predict_v : ℕ → List ℕ → List ℕ
+predict_v n above = gen (n * n) (λ k. at above (k % n))
+
+abbrev pub predict_h : ℕ → List ℕ → List ℕ
+predict_h n left = gen (n * n) (λ k. at left (k / n))
+
+abbrev pub predict_tm_block : ℕ → List ℕ → List ℕ → ℕ → List ℕ
+predict_tm_block n above left corner = gen (n * n) (λ k. tm (at left (k / n)) (at above (k % n)) corner)
+
+-- The shift of DC: 2 for 8 x 8 (chroma) and 3 otherwise, and one more for each side that is used.
+abbrev pub dc_shift : ℕ → Bool → Bool → ℕ
+dc_shift n has_above has_left = cond (eqb n 8) 2 3 + cond has_left 1 0 + cond has_above 1 0
+
+abbrev pub dc_value : ℕ → List ℕ → List ℕ → Bool → Bool → ℕ
+dc_value n above left has_above has_left =
+    cond (not has_left && not has_above) 128
+        (let total = cond has_left (sum n left) 0 + cond has_above (sum n above) 0 in
+         let s = dc_shift n has_above has_left in
+         (total + 2 ^ (s - 1)) / 2 ^ s % 256)
+
+abbrev pub predict_dc : ℕ → List ℕ → List ℕ → Bool → Bool → List ℕ
+predict_dc n above left has_above has_left = gen (n * n) (λ k. dc_value n above left has_above has_left)
+
+-- A predicted pixel plus its residue, clamped, with the i32 sum of the crate.
+abbrev pub residue : ℕ → ℤ → ℕ
+residue p r = magnitude (clamp (pos 0) (pos 255) (w32 (r +ℤ pos p)))
+
+abbrev pub add_residue : List ℕ → List ℤ → List ℕ
+add_residue pred res = gen 16 (λ k. residue (at pred k) (ati res k))
+
+-- ---- YUV to RGB
+
+abbrev pub mh : ℕ → ℕ → ℕ
+mh v k = v * k / 256
+
+abbrev pub clip : ℤ → ℕ
+clip v = magnitude (clamp (pos 0) (pos 255) (shr v 6))
+
+abbrev pub rgb : ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+rgb y u v = (
+    clip (pos (mh y 19077) +ℤ pos (mh v 26149) -ℤ pos 14234),
+    clip (pos (mh y 19077) -ℤ pos (mh u 6419) -ℤ pos (mh v 13320) +ℤ pos 8708),
+    clip (pos (mh y 19077) +ℤ pos (mh u 33050) -ℤ pos 17685) )
+
+-- The three bytes of a pixel.
+abbrev pub trip : ℕ × ℕ × ℕ → List ℕ
+trip p = [ p.0, p.1, p.2 ]
+
+abbrev pub fancy : ℕ → ℕ → ℕ → ℕ → ℕ
+fancy main side far corner = (9 * main + 3 * side + 3 * far + corner + 8) / 16
+
+-- The chroma sample beside pixel x's own, x / 2: the next one for an odd x, the one before for an even x, and the
+-- own one at the edges. cw is the number of samples.
+abbrev pub beside : ℕ → ℕ → ℕ
+beside x cw = cond (eqb (x % 2) 1) (min (x / 2 + 1) (cw - 1)) (x / 2 - 1)
+
+abbrev pub fancy_pixel : List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → List ℕ
+fancy_pixel y un uf vn vf x =
+    let cw = (length y + 1) / 2 in
+    let m = x / 2 in
+    let s = beside x cw in
+    trip (rgb (at y x) (fancy (at un m) (at un s) (at uf m) (at uf s)) (fancy (at vn m) (at vn s) (at vf m) (at vf s)))
+
+abbrev pub fancy_row : List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ
+fancy_row y un uf vn vf = cat (length y) (λ x. fancy_pixel y un uf vn vf x)
+
+abbrev pub simple_row : List ℕ → List ℕ → List ℕ → List ℕ
+simple_row y u v = cat (length y) (λ x. trip (rgb (at y x) (at u (x / 2)) (at v (x / 2))))
+
+-- ---- Alpha filters. o holds the values before k in a plane w wide.
+
+abbrev pub alpha_pred : ℕ → ℕ → List ℕ → ℕ → ℕ
+alpha_pred m w o k =
+    cond (eqb m 0 || eqb k 0) 0
+    (cond (eqb m 1) (cond (eqb (k % w) 0) (at o (k - w)) (at o (k - 1)))
+    (cond (eqb m 2) (cond (ltb k w) (at o (k - 1)) (at o (k - w)))
+    (cond (eqb (k % w) 0) (at o (k - w))
+    (cond (ltb k w) (at o (k - 1)) (tm (at o (k - 1)) (at o (k - w)) (at o (k - w - 1)))))))
+
+abbrev pub unfiltered : ℕ → ℕ → List ℕ → ℕ → List ℕ
+unfiltered m w d zero = []
+unfiltered m w d (suc k) =
+    let o = unfiltered m w d k in
+    o ++ [ (alpha_pred m w o k + at d k) % 256 ]

@@ -1,8 +1,9 @@
 // Copyright 2026 The image-webp-rattle Authors
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The benchmark of bench/src with the crate `image-webp` 0.2.5. With a path, also writes its stream there.
-use image_webp::{ColorType, WebPDecoder, WebPEncoder};
+// The benchmark of bench/src with the crate `image-webp` 0.2.5. With paths, also writes there its lossless stream and
+// two lossy streams of quality 80, without and with alpha, and times reading the lossy ones.
+use image_webp::{ColorType, EncoderParams, UpsamplingMethod, WebPDecodeOptions, WebPDecoder, WebPEncoder};
 use std::hint::black_box;
 use std::io::Cursor;
 use std::time::Instant;
@@ -61,4 +62,40 @@ fn main() {
     if let Some(path) = std::env::args().nth(1) {
         std::fs::write(path, &bytes).unwrap();
     }
+    let rgb: Vec<u8> = pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let rgba: Vec<u8> = pixels.chunks(4).enumerate().flat_map(|(i, p)| [p[0], p[1], p[2], (i % 251) as u8]).collect();
+    let mut k = 2;
+    for (name, data, color) in [("lossy", &rgb, ColorType::Rgb8), ("lossy with alpha", &rgba, ColorType::Rgba8)] {
+        let mut out = Vec::new();
+        let mut e = WebPEncoder::new(&mut out);
+        let mut params = EncoderParams::default();
+        params.use_lossy = true;
+        params.lossy_quality = 80;
+        e.set_params(params);
+        e.encode(data, SIDE, SIDE, color).unwrap();
+        for simple in [false, true] {
+            report(&format!("read {name}{}", if simple { ", simple" } else { "" }), read_lossy(&out, simple));
+        }
+        if let Some(path) = std::env::args().nth(k) {
+            std::fs::write(path, &out).unwrap();
+        }
+        k += 1;
+    }
+}
+
+fn read_lossy(bytes: &[u8], simple: bool) -> u64 {
+    let mut best = u64::MAX;
+    for _ in 0..RUNS {
+        let mut options = WebPDecodeOptions::default();
+        if simple {
+            options.lossy_upsampling = UpsamplingMethod::Simple;
+        }
+        let start = Instant::now();
+        let mut d = WebPDecoder::new_with_options(Cursor::new(black_box(bytes)), options).unwrap();
+        let mut buf = vec![0u8; d.output_buffer_size().unwrap()];
+        d.read_image(&mut buf).unwrap();
+        best = best.min(start.elapsed().as_nanos() as u64);
+        black_box(&buf);
+    }
+    best
 }

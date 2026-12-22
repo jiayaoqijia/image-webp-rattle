@@ -93,6 +93,21 @@ impl<'a> LosslessDecoder<'a> {
 
     /// Decodes the image into `buf`, four bytes a pixel in the order red, green, blue, alpha.
     pub(crate) fn decode_frame(&mut self, width: u32, height: u32, buf: &mut [u8]) -> Result<(), DecodingError> {
+        self.decode_frame_with(width, height, false, buf)
+    }
+
+    /// As `decode_frame`; with `implicit` the stream has no header, as in an ALPH chunk, and the sizes are given.
+    pub(crate) fn decode_frame_with(&mut self, width: u32, height: u32, implicit: bool, buf: &mut [u8]) -> Result<(), DecodingError> {
+        if implicit {
+            self.width = width as u16;
+            self.height = height as u16;
+        } else {
+            self.read_header(width, height)?;
+        }
+        self.decode_body(buf)
+    }
+
+    fn read_header(&mut self, width: u32, height: u32) -> Result<(), DecodingError> {
         let signature = self.br.read_bits(8)?;
         if signature != 0x2f {
             return Err(DecodingError::LosslessSignatureInvalid(signature as u8));
@@ -107,6 +122,10 @@ impl<'a> LosslessDecoder<'a> {
         if version != 0 {
             return Err(DecodingError::VersionNumberInvalid(version as u8));
         }
+        Ok(())
+    }
+
+    fn decode_body(&mut self, buf: &mut [u8]) -> Result<(), DecodingError> {
         let xsize = self.read_transforms()?;
         let size = xsize as usize * self.height as usize * 4;
         if buf.len() < size {

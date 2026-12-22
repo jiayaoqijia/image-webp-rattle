@@ -1,0 +1,11 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+-- The container and the frame code carry no contract of their own. What is left to prove there is that no call
+-- breaks the `requires` of a proved function, which the default tactic shows from the tests in the code.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use lengths
+
+pub ruleset default_tactic = (auto, lengths)

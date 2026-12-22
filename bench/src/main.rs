@@ -1,11 +1,12 @@
 // Copyright 2026 The image-webp-rattle Authors
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Writes and reads a 512 × 512 RGBA image, and reads the stream that `image-webp` wrote of it (the path given,
-// which bench/rust writes). bench/rust times the same work with the crate.
+// Writes and reads a 512 × 512 RGBA image, and reads the streams that `image-webp` wrote of it (the paths given,
+// which bench/rust writes): lossless, then lossy without and with alpha. bench/rust times the same work with the
+// crate.
 use std::hint::black_box;
 use std::time::Instant;
-use webp::{ColorType, WebPDecoder, WebPEncoder};
+use webp::{ColorType, UpsamplingMethod, WebPDecodeOptions, WebPDecoder, WebPEncoder};
 
 const SIDE: u32 = 512;
 const RUNS: usize = 15;
@@ -62,4 +63,31 @@ fn main() {
         let theirs = std::fs::read(path).unwrap();
         report("read stream of image-webp", read(&theirs, &pixels));
     }
+    let mut k = 2;
+    while k < 4 {
+        if let Some(path) = std::env::args().nth(k) {
+            let lossy = std::fs::read(path).unwrap();
+            let name = if k == 2 { "read lossy" } else { "read lossy with alpha" };
+            report(name, read_lossy(&lossy, false));
+            report(&format!("{name}, simple"), read_lossy(&lossy, true));
+        }
+        k += 1;
+    }
+}
+
+fn read_lossy(bytes: &[u8], simple: bool) -> u64 {
+    let mut best = u64::MAX;
+    for _ in 0..RUNS {
+        let mut options = WebPDecodeOptions::new();
+        if simple {
+            options.lossy_upsampling = UpsamplingMethod::Simple;
+        }
+        let start = Instant::now();
+        let mut d = WebPDecoder::new_with_options(black_box(bytes), options).unwrap();
+        let mut buf = vec![0u8; d.output_buffer_size().unwrap()];
+        d.read_image(&mut buf).unwrap();
+        best = best.min(start.elapsed().as_nanos() as u64);
+        black_box(&buf);
+    }
+    best
 }

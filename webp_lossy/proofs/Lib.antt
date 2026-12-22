@@ -1,0 +1,131 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, length, ltb, pos, true, ℕ, ℤ, ◌%◌, ◌*◌, ◌+◌, ◌++◌,
+    ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌, ◌∷◌
+from RattleIntegers.Integer use floor_div, negative_part, negsuc, positive_part
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.webp_lossy.specs use alpha_pred, at, beside, cat, fancy, fancy_pixel, gen, rgb, sum, trip, unfiltered
+from native.List use elements, get_elem?, get_or, lengths
+from Rattle.webp_lossy.crate.needs use fancy_row-loop-x-preserved-goal
+from std.List use append-nil, append_assoc
+from native.Nat use add-div_right, div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, zero-add, zero-div
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- floor_div in the parts that the integer tactic works with.
+pub floor_div-positive : (a : ℤ) (n : ℕ) → positive_part (floor_div a (suc n)) ≡ positive_part a / suc n
+floor_div-positive (pos m) n = refl
+floor_div-positive (negsuc m) n = sym (zero-div (suc n))
+
+pub floor_div-negative : (a : ℤ) (n : ℕ)
+    → negative_part (floor_div a (suc n)) ≡ (negative_part a + n) / suc n
+floor_div-negative (pos m) n =
+    let e : (0 + n) / suc n ≡ n / suc n = ap (λ x. x / suc n) (zero-add n) in
+    sym (e ∙ div-eq_of_lt {n = n} {m = suc n} omega)
+floor_div-negative (negsuc m) n =
+    let same : suc m + n ≡ m + suc n = omega in
+    let e : (suc m + n) / suc n ≡ (m + suc n) / suc n = ap (λ x. x / suc n) same in
+    let f : m / suc n + 1 ≡ suc (m / suc n) = omega in
+    sym (e ∙ add-div_right m {k = suc n} omega ∙ f)
+
+-- Each list built by recursion on a count, one step on, with the step written `k + 1`.
+pub gen-next : (k : ℕ) (f : ℕ → ℕ) → gen (k + 1) f ≡ gen k f ++ [ f k ]
+gen-next k f = let e : k + 1 ≡ suc k = omega in ap (λ j. gen j f) e
+
+pub cat-next : (k : ℕ) (f : ℕ → List ℕ) → cat (k + 1) f ≡ cat k f ++ f k
+cat-next k f = let e : k + 1 ≡ suc k = omega in ap (λ j. cat j f) e
+
+pub sum-next : (k : ℕ) (d : List ℕ) → sum (k + 1) d ≡ sum k d + at d k
+sum-next k d = let e : k + 1 ≡ suc k = omega in ap (λ j. sum j d) e
+
+pub unfiltered-next : (m w : ℕ) (d : List ℕ) (k : ℕ)
+    → unfiltered m w d (k + 1)
+      ≡ unfiltered m w d k ++ [ (alpha_pred m w (unfiltered m w d k) k + at d k) % 256 ]
+unfiltered-next m w d k = let e : k + 1 ≡ suc k = omega in ap (λ j. unfiltered m w d j) e
+
+-- Where a flat index k of a block of n x n falls.
+pub mod-below : (k n : ℕ) → k < n * n → k % n < n
+mod-below k zero h = absurd omega
+mod-below k (suc m) h = mod-lt k {m = suc m} omega
+
+pub div-below : (k n : ℕ) → k < n * n → k / n < n
+div-below k zero h = absurd omega
+div-below k (suc m) h = (div-lt_iff_lt-mul {k = suc m} {x = k} {y = suc m} omega).1 h
+
+-- In a plane w wide, an index after the first in the first column is at least w.
+pub column-start : (k w : ℕ) → 0 < k → k % w ≡ 0 → w ≤ k
+column-start k w pos-k start =
+    let cases : (k < w) ⊎ (w ≤ k) = omega in
+    elim cases [ inl lt ↦ let e : k % w ≡ k = mod-eq_of_lt lt in absurd omega | inr ge ↦ ge ]
+
+-- What a read in bounds gave.
+pub read-at : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≡ at xs i
+unfolding get_elem? get_or
+read-at [] i v h = cc h
+read-at (x ∷ xs) zero v h = cc h
+read-at (x ∷ xs) (suc i) v h = read-at xs i v h
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, with_powers, elements, lengths, append-nil, append_assoc,
+     floor_div-positive, floor_div-negative, gen-next, cat-next, sum-next, unfiltered-next, mod-below, div-below,
+     column-start)
+
+-- Three pushes make one pixel's bytes.
+pub push3 : (l : List ℕ) (a b c : ℕ) → ((l ++ [ a ]) ++ [ b ]) ++ [ c ] ≡ l ++ [ a, b, c ]
+push3 l a b c = rw (append_assoc, append_assoc) refl
+
+pub fancy_row-loop-x-preserved {𝓁} : fancy_row-loop-x-preserved-goal {𝓁}
+fancy_row-loop-x-preserved known =
+    let inv = known.loop-x.invariant in
+    let Y = known.args.y.now in
+    let UN = known.args.u_near.now in
+    let UF = known.args.u_far.now in
+    let VN = known.args.v_near.now in
+    let VF = known.args.v_far.now in
+    let x = known.loop-x.x in
+    let cwv = (length Y + 1) / 2 in
+    let F : ℕ → List ℕ = λ j. fancy_pixel Y UN UF VN VF j in
+    let cw-eq : known.cw.result ≡ cwv = known.cw.is ∙ ap (λ w. (w + 1) / 2) known.len-w.ensures.value in
+    let s-eq : known.beside-s.result ≡ beside x cwv = known.beside-s.ensures.value ∙ ap (λ c. beside x c) cw-eq in
+    let m-eq : known.m.result ≡ x / 2 = known.m.is in
+    let u1 : known.element-u_near.value ≡ at UN (x / 2) =
+        read-at UN known.m.result known.element-u_near.value known.element-u_near.is ∙ ap (λ i. at UN i) m-eq in
+    let u2 : known.element-u_near-2.value ≡ at UN (beside x cwv) =
+        read-at UN known.beside-s.result known.element-u_near-2.value known.element-u_near-2.is
+        ∙ ap (λ i. at UN i) s-eq in
+    let u3 : known.element-u_far.value ≡ at UF (x / 2) =
+        read-at UF known.m.result known.element-u_far.value known.element-u_far.is ∙ ap (λ i. at UF i) m-eq in
+    let u4 : known.element-u_far-2.value ≡ at UF (beside x cwv) =
+        read-at UF known.beside-s.result known.element-u_far-2.value known.element-u_far-2.is
+        ∙ ap (λ i. at UF i) s-eq in
+    let v1 : known.element-v_near.value ≡ at VN (x / 2) =
+        read-at VN known.m.result known.element-v_near.value known.element-v_near.is ∙ ap (λ i. at VN i) m-eq in
+    let v2 : known.element-v_near-2.value ≡ at VN (beside x cwv) =
+        read-at VN known.beside-s.result known.element-v_near-2.value known.element-v_near-2.is
+        ∙ ap (λ i. at VN i) s-eq in
+    let v3 : known.element-v_far.value ≡ at VF (x / 2) =
+        read-at VF known.m.result known.element-v_far.value known.element-v_far.is ∙ ap (λ i. at VF i) m-eq in
+    let v4 : known.element-v_far-2.value ≡ at VF (beside x cwv) =
+        read-at VF known.beside-s.result known.element-v_far-2.value known.element-v_far-2.is
+        ∙ ap (λ i. at VF i) s-eq in
+    let fu : known.fancy-u.result ≡ fancy (at UN (x / 2)) (at UN (beside x cwv)) (at UF (x / 2)) (at UF (beside x cwv)) =
+        known.fancy-u.ensures.value ∙ rw (u1, u2, u3, u4) refl in
+    let fv : known.fancy-v.result ≡ fancy (at VN (x / 2)) (at VN (beside x cwv)) (at VF (x / 2)) (at VF (beside x cwv)) =
+        known.fancy-v.ensures.value ∙ rw (v1, v2, v3, v4) refl in
+    let ey : known.element-y.value ≡ at Y x = read-at Y x known.element-y.value known.element-y.is in
+    let r = known.yuv_to_rgb-rgb.result in
+    let r-eq : r ≡ rgb (at Y x) (fancy (at UN (x / 2)) (at UN (beside x cwv)) (at UF (x / 2)) (at UF (beside x cwv)))
+            (fancy (at VN (x / 2)) (at VN (beside x cwv)) (at VF (x / 2)) (at VF (beside x cwv))) =
+        known.yuv_to_rgb-rgb.ensures.value ∙ rw (ey, fu, fv) refl in
+    let px : [ r.0, r.1, r.2 ] ≡ F x = ap trip r-eq in
+    let pushed : known.borrow-push-3.new ≡ ((cat x F ++ [ r.0 ]) ++ [ r.1 ]) ++ [ r.2 ] =
+        known.push-3.ensures.value ∙ ap (λ l. l ++ [ r.2 ]) (known.push-2.ensures.value
+        ∙ ap (λ l. l ++ [ r.1 ]) (known.push.ensures.value ∙ ap (λ l. l ++ [ r.0 ]) inv.3)) in
+    (omega, inv.1, inv.2,
+     pushed ∙ push3 (cat x F) r.0 r.1 r.2 ∙ ap (λ l. cat x F ++ l) px ∙ sym (cat-next x F)
+     ∙ ap (λ j. cat j F) (sym known.x.is))
