@@ -57,6 +57,7 @@
 > the bitstream. For lossy images: the step of the boolean decoder, the inverse Walsh-Hadamard transform and DCT, all
 > ten 4 × 4 predictions and the four of whole blocks, the residue, the simple and both normal loop filters, YUV to RGB
 > with the bilinear and the simple upsampling, and the four filters of the alpha plane.
+> **Limits:** reading takes 2 to 3 times as long as with the Rust crate, and an image is read whole before it is decoded.
 > **Missing:** animation, the ICC, EXIF and XMP accessors, and lossy encoding. The [whole list](#what-is-missing) is
 > below.
 
@@ -376,8 +377,8 @@ copies at distance 1.
 
 The API is a subset of that of `image-webp` 0.2.5, with the same names, but `WebPDecoder::new` takes any `Read` and
 reads it whole, where the crate wants `BufRead + Seek`. `WebPDecodeOptions` is made by `new()` rather than
-`default()`. The decoder accepts and refuses the same lossless, lossy and extended streams as the crate in every test. The encoder's output was the same length as the crate's in the benchmark, but nothing
-promises the same bytes.
+`default()`. The decoder accepts and refuses the same lossless, lossy and extended streams as the crate in every test.
+The encoder's output was the same length as the crate's in the benchmark, but nothing promises the same bytes.
 
 ## Use it with an AI model
 
@@ -432,7 +433,7 @@ the pixels, the size and the alpha, or that both refuse. It then writes 400 imag
 and without the predictor, and the oracle reads those back with `image-webp`. On Linux, from a fresh clone:
 
 ```
-3000 streams: 2539 decoded as image-webp 0.2.5 decodes them, 461 refused by both, 0 different; 400 written
+3000 lossless streams: 2539 decoded as image-webp 0.2.5 decodes them, 461 refused by both, 0 different; 400 written
 image-webp 0.2.5 read 400 streams that the port wrote: 400 the same, 0 different
 ```
 
