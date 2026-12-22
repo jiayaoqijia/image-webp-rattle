@@ -1,0 +1,145 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The four transforms of lossless WebP (the WebP lossless bitstream specification, section 4), undone as a decoder
+-- undoes them. An image is a list of bytes, four to a pixel in the order red, green, blue, alpha, row after row.
+-- `at d i` is byte i of d, or 0 past its end.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, min, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌^◌, ◌∷◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at d i = get_or d i 0
+
+-- |x - y|, for numbers that are never negative.
+abbrev pub dist : ℕ → ℕ → ℕ
+dist x y = (x - y) + (y - x)
+
+abbrev pub avg2 : ℕ → ℕ → ℕ
+avg2 a b = (a + b) / 2
+
+-- Predictor 12: L + T - TL, clamped to 0 ..= 255.
+abbrev pub clamp_full : ℕ → ℕ → ℕ → ℕ
+clamp_full l t tl = min 255 ((l + t) - tl)
+
+-- Predictor 13: with a = (L + T) / 2, a + (a - TL) / 2 clamped, where the division rounds toward zero.
+abbrev pub clamp_half : ℕ → ℕ → ℕ → ℕ
+clamp_half l t tl =
+    let a = (l + t) / 2 in
+    cond (leb tl a) (min 255 (a + (a - tl) / 2)) (a - (tl - a) / 2)
+
+-- The prediction of mode m for channel c, from the bytes to the left, above, above-right and above-left. `left` is
+-- the choice of predictor 11. Modes 14 and 15, which the specification doesn't define, predict 0.
+abbrev pub mode_pred : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+mode_pred m c l t tr tl left =
+    cond (eqb m 0) (cond (eqb c 3) 255 0)
+    (cond (eqb m 1) l
+    (cond (eqb m 2) t
+    (cond (eqb m 3) tr
+    (cond (eqb m 4) tl
+    (cond (eqb m 5) (avg2 (avg2 l tr) t)
+    (cond (eqb m 6) (avg2 l tl)
+    (cond (eqb m 7) (avg2 l t)
+    (cond (eqb m 8) (avg2 tl t)
+    (cond (eqb m 9) (avg2 t tr)
+    (cond (eqb m 10) (avg2 (avg2 l tl) (avg2 t tr))
+    (cond (eqb m 11) (cond left l t)
+    (cond (eqb m 12) (clamp_full l t tl)
+    (cond (eqb m 13) (clamp_half l t tl) 0)))))))))))))
+
+-- The sum over the four channels of |d[a + i] - d[b + i]|.
+abbrev pub pixel_dist : List ℕ → ℕ → ℕ → ℕ
+pixel_dist d a b =
+    dist (at d a) (at d b) + dist (at d (a + 1)) (at d (b + 1)) + dist (at d (a + 2)) (at d (b + 2))
+    + dist (at d (a + 3)) (at d (b + 3))
+
+-- Predictor 11 takes the left pixel when the pixel above is closer to the one above-left than the left one is.
+-- `t`, `l` and `tl` are the first bytes of those pixels.
+abbrev pub select : List ℕ → ℕ → ℕ → ℕ → Bool
+select d l t tl = ltb (pixel_dist d t tl) (pixel_dist d l tl)
+
+-- Blocks of 2^bits pixels across a row of w pixels.
+abbrev pub blocks : ℕ → ℕ → ℕ
+blocks w bits = (w + 2 ^ bits - 1) / 2 ^ bits
+
+-- The prediction for byte n of an image w pixels wide, from the bytes before it, `d`. The top-left pixel predicts
+-- opaque black, the rest of the top row its left neighbour, the left column the pixel above, and every other pixel
+-- the mode in the green byte of its block in `modes`.
+abbrev pub predict : ℕ → ℕ → List ℕ → List ℕ → ℕ → ℕ
+predict w bits modes d n =
+    let c = n % 4 in
+    let x = n / 4 % w in
+    let y = n / 4 / w in
+    let m = at modes ((y / 2 ^ bits * blocks w bits + x / 2 ^ bits) * 4 + 1) in
+    cond (eqb y 0) (cond (eqb x 0) (cond (eqb c 3) 255 0) (at d (n - 4)))
+      (cond (eqb x 0) (at d (n - 4 * w))
+        (mode_pred m c (at d (n - 4)) (at d (n - 4 * w)) (at d (n - 4 * w + 4)) (at d (n - 4 * w - 4))
+          (cond (eqb m 11) (select d (n - c - 4) (n - c - 4 * w) (n - c - 4 * w - 4)) false)))
+
+-- The first n bytes of an image after the predictor transform is undone.
+abbrev pub unpredicted : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+unpredicted _ _ _ _ zero = []
+unpredicted w bits modes raw (suc n) =
+    unpredicted w bits modes raw n
+    ++ [ (at raw n + predict w bits modes (unpredicted w bits modes raw n) n) % 256 ]
+
+-- The color transform's delta: the product of two bytes taken as signed, shifted right by 5, modulo 256. Only the
+-- product's low 13 bits matter.
+abbrev pub signed_product : ℕ → ℕ → ℕ
+signed_product t c = (t * c + 131072 - 256 * (cond (leb 128 t) c 0 + cond (leb 128 c) t 0)) % 8192
+
+abbrev pub delta : ℕ → ℕ → ℕ
+delta t c = signed_product t c / 32
+
+-- Pixel k after the color transform is undone, with the multipliers of its block: red gets green times green_to_red,
+-- and blue gets green times green_to_blue and the new red times red_to_blue.
+abbrev pub colored_pixel : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+colored_pixel w bits tdata d k =
+    let x = k % w in
+    let y = k / w in
+    let b = (y / 2 ^ bits * blocks w bits + x / 2 ^ bits) * 4 in
+    let r = at d (4 * k) in
+    let g = at d (4 * k + 1) in
+    let red = (r + delta (at tdata (b + 2)) g) % 256 in
+    [ red, g, (at d (4 * k + 2) + delta (at tdata (b + 1)) g + delta (at tdata b) red) % 256, at d (4 * k + 3) ]
+
+abbrev pub colored : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+colored _ _ _ _ zero = []
+colored w bits tdata d (suc k) = colored w bits tdata d k ++ colored_pixel w bits tdata d k
+
+-- The subtract-green transform undone: green is added back to red and blue.
+abbrev pub green_pixel : List ℕ → ℕ → List ℕ
+green_pixel d k =
+    let g = at d (4 * k + 1) in
+    [ (at d (4 * k) + g) % 256, g, (at d (4 * k + 2) + g) % 256, at d (4 * k + 3) ]
+
+abbrev pub greened : List ℕ → ℕ → List ℕ
+greened _ zero = []
+greened d (suc k) = greened d k ++ green_pixel d k
+
+-- Pixels packed into one byte by the color-indexing transform: 2 ^ wbits of them, of 8 / 2 ^ wbits bits each.
+abbrev pub pack_bits : ℕ → ℕ
+pack_bits size = cond (leb size 2) 3 (cond (leb size 4) 2 (cond (leb size 16) 1 0))
+
+-- Pixel q of an image w pixels wide, looked up in a table of colors. The index is in the green byte of the packed
+-- pixel, low bits first. An index past the table gives 0 in each byte.
+abbrev pub index_pixel : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+index_pixel w wbits table d q =
+    let x = q % w in
+    let y = q / w in
+    let per = 8 / 2 ^ wbits in
+    let g = at d (4 * (y * blocks w wbits + x / 2 ^ wbits) + 1) in
+    let k = g / 2 ^ min 8 (x % 2 ^ wbits * per) % 2 ^ per in
+    [ at table (4 * k), at table (4 * k + 1), at table (4 * k + 2), at table (4 * k + 3) ]
+
+abbrev pub indexed : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+indexed _ _ _ _ zero = []
+indexed w wbits table d (suc q) = indexed w wbits table d q ++ index_pixel w wbits table d q
+
+-- A color table is sent as differences: each byte after the first pixel adds the byte four before it.
+abbrev pub summed : List ℕ → ℕ → List ℕ
+summed _ zero = []
+summed d (suc n) = summed d n ++ [ (at d n + cond (ltb n 4) 0 (at (summed d n) (n - 4))) % 256 ]

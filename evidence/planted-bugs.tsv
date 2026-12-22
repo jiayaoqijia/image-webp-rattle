@@ -1,0 +1,18 @@
+bug	package	verdict	counts	why
+mode_pred 0 gives alpha 0	webp_transform	refused	yes	open goal returns of mode_pred
+mode_pred 5 averages with tl	webp_transform	refused	yes	open goal returns of mode_pred
+mode_pred 13 rounds the half up	webp_transform	refused	yes	open goal returns of mode_pred
+unpredict top row predicts from above	webp_transform	refused	yes	open goal loop-i-preserved of unpredict
+unpredict takes the mode from the red byte	webp_transform	refused	yes	open goal loop-i-preserved of unpredict
+delta forgets the sign of c	webp_transform	refused	yes	open goal returns of delta
+uncolor uses the old red for blue	webp_transform	refused	yes	open goal loop-k-preserved of uncolor
+ungreen adds green to alpha	webp_transform	refused	yes	open goal loop-k-preserved of ungreen
+pack_bits packs 4 colors 4 to a byte	webp_transform	refused	yes	open goal returns of pack_bits
+unindex reads the index from its high bits	webp_transform	refused	yes	open goal loop-i-preserved of unindex
+sum_table adds the byte three before	webp_transform	refused	yes	open goal loop-i-preserved of sum_table
+extra_bits one too many	webp_codes	refused	yes	open goal returns of extra_bits
+prefix_value forgets the 1	webp_codes	refused	yes	open goal returns of prefix_value
+distance gives 0 for a short one	webp_codes	refused	yes	open goal returns of distance
+cache_index keeps one bit more	webp_codes	refused	yes	open goal returns of cache_index
+subsample rounds down	webp_codes	refused	yes	open goal overflow_sub-result of subsample
+harmless twin: ungreen same code, other spelling	webp_transform	accepted	no	the twin: the same code written otherwise, which must be accepted

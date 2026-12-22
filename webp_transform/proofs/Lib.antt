@@ -1,0 +1,40 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌≡◌, ◌≤◌, ◌^◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.webp_transform.specs use
+    at, colored, colored_pixel, green_pixel, greened, index_pixel, indexed, predict, summed, unpredicted
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap
+
+-- Each spec built by recursion on a count, one step on, with the step written `n + 1`.
+pub unpredicted-next : (w bits : ℕ) (modes raw : List ℕ) (n : ℕ)
+    → unpredicted w bits modes raw (n + 1)
+      ≡ unpredicted w bits modes raw n ++ [ (at raw n + predict w bits modes (unpredicted w bits modes raw n) n) % 256 ]
+unpredicted-next w bits modes raw n = let e : n + 1 ≡ suc n = omega in ap (λ k. unpredicted w bits modes raw k) e
+
+pub colored-next : (w bits : ℕ) (tdata d : List ℕ) (k : ℕ)
+    → colored w bits tdata d (k + 1) ≡ colored w bits tdata d k ++ colored_pixel w bits tdata d k
+colored-next w bits tdata d k = let e : k + 1 ≡ suc k = omega in ap (λ j. colored w bits tdata d j) e
+
+pub greened-next : (d : List ℕ) (k : ℕ) → greened d (k + 1) ≡ greened d k ++ green_pixel d k
+greened-next d k = let e : k + 1 ≡ suc k = omega in ap (λ j. greened d j) e
+
+pub indexed-next : (w wbits : ℕ) (table d : List ℕ) (q : ℕ)
+    → indexed w wbits table d (q + 1) ≡ indexed w wbits table d q ++ index_pixel w wbits table d q
+indexed-next w wbits table d q = let e : q + 1 ≡ suc q = omega in ap (λ j. indexed w wbits table d j) e
+
+pub summed-next : (d : List ℕ) (n : ℕ)
+    → summed d (n + 1) ≡ summed d n ++ [ (at d n + cond (ltb n 4) 0 (at (summed d n) (n - 4))) % 256 ]
+summed-next d n = let e : n + 1 ≡ suc n = omega in ap (λ j. summed d j) e
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, with_powers, elements, lengths, append-nil, append_assoc, unpredicted-next,
+     colored-next, greened-next, indexed-next, summed-next)

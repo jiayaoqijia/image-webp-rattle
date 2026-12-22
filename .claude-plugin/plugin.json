@@ -1,0 +1,12 @@
+{
+  "name": "image-webp-rattle",
+  "version": "0.1.0",
+  "description": "Use image-webp-rattle, a lossless WebP decoder and encoder for Rattle: the four transforms, the color table, prefix codes, distances and the color cache proved, and the bitstream code tested against the Rust crate image-webp.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/image-webp-rattle",
+  "repository": "https://github.com/jiayaoqijia/image-webp-rattle"
+}

@@ -1,0 +1,81 @@
+// Copyright 2026 The image-webp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+//! The arithmetic of codes in lossless WebP: the value of a length or distance prefix code, a distance in the plane,
+//! the slot of a color in the color cache, and the size of a subsampled image.
+
+/// How many extra bits follow a length or distance prefix code below 40.
+fn extra_bits(code: u16) -> u8
+    requires { code < 40 }
+    ensures { result ≡ specs.extra_bits code }
+{
+    if code < 4 {
+        0
+    } else {
+        ((code - 2) >> 1) as u8
+    }
+}
+
+/// The number of extra bits after a length or distance prefix code, which is below 40 in every alphabet.
+pub fn prefix_extra(code: u16) -> Option<u8>
+    ensures { result ≡ cond (ltb code 40) (Some (specs.extra_bits code)) None }
+{
+    if code >= 40 {
+        return None;
+    }
+    Some(extra_bits(code))
+}
+
+/// The length or distance that a prefix code gives, with the number `bits` read from its extra bits. None for codes
+/// of 40 and above, which no alphabet has.
+pub fn prefix_value(code: u16, bits: u32) -> Option<u64>
+    ensures { result ≡ cond (ltb code 40) (Some (specs.prefix_value code bits)) None }
+{
+    if code >= 40 {
+        return None;
+    }
+    if code < 4 {
+        return Some(code as u64 + 1);
+    }
+    let extra = extra_bits(code);
+    Some(((2 + (code % 2) as u64) << extra) + bits as u64 + 1)
+}
+
+/// The distance of a distance code in an image `width` pixels wide. For codes 1 to 120, `dx8` and `dy` are the
+/// code's entry in the specification's table, with 8 added to its horizontal offset.
+pub fn distance(width: u16, code: u64, dx8: u8, dy: u8) -> u64
+    ensures { result ≡ specs.distance width code dx8 dy }
+{
+    if code > 120 {
+        return code - 120;
+    }
+    let v = dy as u64 * width as u64 + dx8 as u64;
+    if v >= 9 {
+        v - 8
+    } else {
+        1
+    }
+}
+
+/// The slot of a color in a color cache of 2^bits entries, for `bits` from 1 to 11, and 0 for other `bits`.
+pub fn cache_index(r: u8, g: u8, b: u8, a: u8, bits: u8) -> usize
+    ensures { result ≡ cond (leb 1 bits && leb bits 11) (specs.cache_index r g b a bits) 0 }
+{
+    if bits == 0 || bits > 11 {
+        return 0;
+    }
+    let word = a as u64 * 16777216 + r as u64 * 65536 + g as u64 * 256 + b as u64;
+    ((0x1e35a7bd * word % 4294967296) >> (32 - bits)) as usize
+}
+
+/// The blocks of 2^bits pixels across `n` pixels, rounded up, for `bits` up to 9. None for larger `bits`.
+pub fn subsample(n: u16, bits: u8) -> Option<u16>
+    ensures { result ≡ cond (leb bits 9) (Some (specs.subsample n bits)) None }
+{
+    if bits > 9 {
+        return None;
+    }
+    Some(((n as u32 + (1u32 << bits) - 1) >> bits) as u16)
+}

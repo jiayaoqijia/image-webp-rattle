@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="image-webp-rattle: a grid of pixels where one is predicted from its neighbours, and a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <g fill="#7fa7ff">
+    <rect x="34" y="36" width="15" height="15" rx="3"/>
+    <rect x="53" y="36" width="15" height="15" rx="3"/>
+    <rect x="72" y="36" width="15" height="15" rx="3"/>
+    <rect x="34" y="55" width="15" height="15" rx="3"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="2.5" opacity="0.45">
+    <rect x="34" y="74" width="15" height="15" rx="3"/>
+    <rect x="53" y="74" width="15" height="15" rx="3"/>
+  </g>
+  <rect x="53" y="55" width="15" height="15" rx="3" fill="none" stroke="#7fa7ff" stroke-width="3.5"/>
+  <g fill="none" stroke="#7fa7ff" stroke-width="2.5" stroke-linecap="round">
+    <path d="M47 62.5 H52"/>
+    <path d="M60.5 49 V54"/>
+  </g>
+  <path d="M74 76 L84 86 L102 64" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

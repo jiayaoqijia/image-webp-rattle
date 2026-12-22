@@ -1,0 +1,46 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.webp_transform.crate.given use sum_table-given, uncolor-given, ungreen-given, unindex-given, unpredict-given
+from Rattle.webp_transform.specs use blocks, colored, greened, indexed, pack_bits, summed, unpredicted
+from RattleGenerated.Prelude use length, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+
+abbrev pub unpredict {𝓁} : unpredict-given {𝓁, _}
+unpredict = record {
+  loop-i = λ now. (now.i ≤ length now.raw.now) × (1 ≤ now.width) × (now.width ≤ 16384) × (now.bits ≤ 9)
+    × (now.w ≡ now.width) × (now.bw ≡ blocks now.width now.bits)
+    × (now.out ≡ unpredicted now.width now.bits now.modes.now now.raw.now now.i);
+  loop-i-measure = λ now. length now.raw - now.i;
+}
+
+abbrev pub uncolor {𝓁} : uncolor-given {𝓁, _}
+uncolor = record {
+  loop-k = λ now. (now.k ≤ now.count) × (now.count ≡ length now.d.now / 4) × (1 ≤ now.width)
+    × (now.width ≤ 16384) × (now.bits ≤ 9) × (now.w ≡ now.width) × (now.bw ≡ blocks now.width now.bits)
+    × (now.out ≡ colored now.width now.bits now.tdata.now now.d.now now.k);
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub ungreen {𝓁} : ungreen-given {𝓁, _}
+ungreen = record {
+  loop-k = λ now. (now.k ≤ now.count) × (now.count ≡ length now.d.now / 4) × (now.out ≡ greened now.d.now now.k);
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub unindex {𝓁} : unindex-given {𝓁, _}
+unindex = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.count ≡ now.width * now.height) × (1 ≤ now.width)
+    × (now.width ≤ 16384) × (now.height ≤ 16384) × (now.w ≡ now.width)
+    × (now.wb ≡ pack_bits (length now.table.now / 4)) × (now.wb ≤ 3) × (now.pw ≡ blocks now.width now.wb)
+    × (now.per ≡ 8 / 2 ^ now.wb) × (now.per ≤ 8)
+    × (now.out ≡ indexed now.width now.wb now.table.now now.d.now now.i);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub sum_table {𝓁} : sum_table-given {𝓁, _}
+sum_table = record {
+  loop-i = λ now. (now.i ≤ length now.d.now) × (now.out ≡ summed now.d.now now.i);
+  loop-i-measure = λ now. length now.d - now.i;
+}

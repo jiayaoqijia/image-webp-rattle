@@ -1,0 +1,301 @@
+// Copyright 2026 The image-webp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+//! The four transforms of lossless WebP, undone as a decoder undoes them: the predictor, the color transform,
+//! subtract-green and color indexing, and the differences of a color table. Each gives a new image.
+
+/// Byte `i` of `d`, or 0 past its end.
+fn get(d: &[u8], i: u128) -> u8
+    ensures { result ≡ specs.at d.now i }
+{
+    if i < d.len() as u128 {
+        d[i as usize]
+    } else {
+        0
+    }
+}
+
+/// 2 ^ k, for k up to 64.
+fn pow2(k: u128) -> u128
+    requires { k ≤ 64 }
+    ensures { result ≡ 2 ^ k }
+{
+    1u128 << (k as u32)
+}
+
+/// `a - b`, or 0 if `b` is larger.
+fn sub(a: u128, b: u128) -> u128
+    ensures { result ≡ a - b }
+{
+    if a > b {
+        a - b
+    } else {
+        0
+    }
+}
+
+fn dist(a: u8, b: u8) -> u32
+    ensures { result ≡ specs.dist a b }
+{
+    if a > b {
+        (a - b) as u32
+    } else {
+        (b - a) as u32
+    }
+}
+
+fn avg2(a: u8, b: u8) -> u8
+    ensures { result ≡ specs.avg2 a b }
+{
+    ((a as u16 + b as u16) / 2) as u8
+}
+
+/// The prediction of one mode for one channel.
+pub fn mode_pred(m: u8, c: u8, l: u8, t: u8, tr: u8, tl: u8, left: bool) -> u8
+    ensures { result ≡ specs.mode_pred m c l t tr tl left }
+{
+    if m == 0 {
+        if c == 3 { 255 } else { 0 }
+    } else if m == 1 {
+        l
+    } else if m == 2 {
+        t
+    } else if m == 3 {
+        tr
+    } else if m == 4 {
+        tl
+    } else if m == 5 {
+        avg2(avg2(l, tr), t)
+    } else if m == 6 {
+        avg2(l, tl)
+    } else if m == 7 {
+        avg2(l, t)
+    } else if m == 8 {
+        avg2(tl, t)
+    } else if m == 9 {
+        avg2(t, tr)
+    } else if m == 10 {
+        avg2(avg2(l, tl), avg2(t, tr))
+    } else if m == 11 {
+        if left { l } else { t }
+    } else if m == 12 {
+        let s = l as u16 + t as u16;
+        let v = if s > tl as u16 { s - tl as u16 } else { 0 };
+        if v > 255 { 255 } else { v as u8 }
+    } else if m == 13 {
+        let a = (l as u16 + t as u16) / 2;
+        let tl = tl as u16;
+        if tl <= a {
+            let v = a + (a - tl) / 2;
+            if v > 255 { 255 } else { v as u8 }
+        } else {
+            let s = (tl - a) / 2;
+            if s > a { 0 } else { (a - s) as u8 }
+        }
+    } else {
+        0
+    }
+}
+
+fn pixel_dist(d: &[u8], a: u128, b: u128) -> u32
+    requires { a < 2 ^ 64 }
+    requires { b < 2 ^ 64 }
+    ensures { result ≡ specs.pixel_dist d.now a b }
+{
+    dist(get(d, a), get(d, b)) + dist(get(d, a + 1), get(d, b + 1)) + dist(get(d, a + 2), get(d, b + 2))
+        + dist(get(d, a + 3), get(d, b + 3))
+}
+
+/// Predictor 11's choice, from the first bytes of the pixels to the left, above and above-left.
+fn select(d: &[u8], l: u128, t: u128, tl: u128) -> bool
+    requires { l < 2 ^ 64 }
+    requires { t < 2 ^ 64 }
+    requires { tl < 2 ^ 64 }
+    ensures { result ≡ specs.select d.now l t tl }
+{
+    pixel_dist(d, t, tl) < pixel_dist(d, l, tl)
+}
+
+/// Blocks of 2^bits pixels across a row of `width` pixels.
+fn blocks(width: usize, bits: u8) -> u128
+    requires { bits ≤ 9 }
+    ensures { result ≡ specs.blocks width bits }
+{
+    (width as u128 + pow2(bits as u128) - 1) / pow2(bits as u128)
+}
+
+/// The predictor transform undone, for an image `width` pixels wide, whose blocks of 2^bits by 2^bits pixels have
+/// their modes in the green bytes of `modes`.
+pub fn unpredict(raw: &[u8], width: usize, bits: u8, modes: &[u8]) -> Option<Vec<u8>>
+    ensures {
+        result ≡ cond (leb 1 width && leb width 16384 && leb bits 9)
+            (Some (specs.unpredicted width bits modes.now raw.now (length raw.now))) None
+    }
+{
+    if width == 0 || width > 16384 || bits > 9 {
+        return None;
+    }
+    let bw = blocks(width, bits);
+    let w = width as u128;
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        let n = i as u128;
+        let c = n % 4;
+        let x = n / 4 % w;
+        let y = n / 4 / w;
+        let m = get(modes, (y / pow2(bits as u128) * bw + x / pow2(bits as u128)) * 4 + 1);
+        let p = if y == 0 {
+            if x == 0 {
+                if c == 3 { 255 } else { 0 }
+            } else {
+                get(&out, sub(n, 4))
+            }
+        } else if x == 0 {
+            get(&out, sub(n, 4 * w))
+        } else {
+            let left = if m == 11 {
+                select(&out, sub(sub(n, c), 4), sub(sub(n, c), 4 * w), sub(sub(sub(n, c), 4 * w), 4))
+            } else {
+                false
+            };
+            mode_pred(m, c as u8, get(&out, sub(n, 4)), get(&out, sub(n, 4 * w)), get(&out, sub(n, 4 * w) + 4),
+                get(&out, sub(sub(n, 4 * w), 4)), left)
+        };
+        out.push(((raw[i] as u32 + p as u32) % 256) as u8);
+        i += 1;
+    }
+    Some(out)
+}
+
+/// The color transform's delta: `t` times `c`, both taken as signed bytes, shifted right by 5, modulo 256.
+pub fn delta(t: u8, c: u8) -> u32
+    ensures { result ≡ specs.delta t c }
+{
+    let t = t as u32;
+    let c = c as u32;
+    let s = (if t >= 128 { c } else { 0 }) + (if c >= 128 { t } else { 0 });
+    (t * c + 131072 - 256 * s) % 8192 / 32
+}
+
+/// The color transform undone, for an image `width` pixels wide, whose blocks of 2^bits by 2^bits pixels have
+/// their multipliers in `tdata`: red to blue, green to blue and green to red, in the first three bytes.
+pub fn uncolor(d: &[u8], width: usize, bits: u8, tdata: &[u8]) -> Option<Vec<u8>>
+    ensures {
+        result ≡ cond (leb 1 width && leb width 16384 && leb bits 9 && eqb (length d.now % 4) 0)
+            (Some (specs.colored width bits tdata.now d.now (length d.now / 4))) None
+    }
+{
+    if width == 0 || width > 16384 || bits > 9 || d.len() % 4 != 0 {
+        return None;
+    }
+    let bw = blocks(width, bits);
+    let w = width as u128;
+    let count = d.len() / 4;
+    let mut out: Vec<u8> = Vec::new();
+    let mut k = 0;
+    while k < count {
+        let q = k as u128;
+        let x = q % w;
+        let y = q / w;
+        let b = (y / pow2(bits as u128) * bw + x / pow2(bits as u128)) * 4;
+        let g = d[4 * k + 1];
+        let red = ((d[4 * k] as u32 + delta(get(tdata, b + 2), g)) % 256) as u8;
+        let blue = ((d[4 * k + 2] as u32 + delta(get(tdata, b + 1), g) + delta(get(tdata, b), red)) % 256) as u8;
+        out.push(red);
+        out.push(g);
+        out.push(blue);
+        out.push(d[4 * k + 3]);
+        k += 1;
+    }
+    Some(out)
+}
+
+/// The subtract-green transform undone: green is added to red and blue.
+pub fn ungreen(d: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ cond (eqb (length d.now % 4) 0) (Some (specs.greened d.now (length d.now / 4))) None }
+{
+    if d.len() % 4 != 0 {
+        return None;
+    }
+    let count = d.len() / 4;
+    let mut out: Vec<u8> = Vec::new();
+    let mut k = 0;
+    while k < count {
+        let g = d[4 * k + 1];
+        out.push(((d[4 * k] as u32 + g as u32) % 256) as u8);
+        out.push(g);
+        out.push(((d[4 * k + 2] as u32 + g as u32) % 256) as u8);
+        out.push(d[4 * k + 3]);
+        k += 1;
+    }
+    Some(out)
+}
+
+/// How many bits of a packed pixel's index the color-indexing transform uses, as a power of two: 3 for tables of up
+/// to 2 colors, 2 up to 4, 1 up to 16, else 0.
+pub fn pack_bits(size: usize) -> u8
+    ensures { result ≡ specs.pack_bits size }
+{
+    if size <= 2 {
+        3
+    } else if size <= 4 {
+        2
+    } else if size <= 16 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The color-indexing transform undone: an image `width` by `height` pixels whose packed indices are in the green
+/// bytes of `d`, looked up in `table`, four bytes to a color.
+pub fn unindex(d: &[u8], width: usize, height: usize, table: &[u8]) -> Option<Vec<u8>>
+    ensures {
+        result ≡ cond (leb 1 width && leb width 16384 && leb height 16384)
+            (Some (specs.indexed width (specs.pack_bits (length table.now / 4)) table.now d.now (width * height)))
+            None
+    }
+{
+    if width == 0 || width > 16384 || height > 16384 {
+        return None;
+    }
+    let wb = pack_bits(table.len() / 4);
+    let pw = blocks(width, wb);
+    let w = width as u128;
+    let per: u128 = 8 / pow2(wb as u128);
+    let count = width * height;
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < count {
+        let q = i as u128;
+        let x = q % w;
+        let y = q / w;
+        let g = get(d, 4 * (y * pw + x / pow2(wb as u128)) + 1) as u128;
+        let sh = x % pow2(wb as u128) * per;
+        let s = if sh < 8 { sh } else { 8 };
+        let k = g / pow2(s) % pow2(per);
+        out.push(get(table, 4 * k));
+        out.push(get(table, 4 * k + 1));
+        out.push(get(table, 4 * k + 2));
+        out.push(get(table, 4 * k + 3));
+        i += 1;
+    }
+    Some(out)
+}
+
+/// A color table sent as differences, summed: each byte after the first pixel adds the byte four before it.
+pub fn sum_table(d: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.summed d.now (length d.now) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < d.len() {
+        let before = if i < 4 { 0 } else { get(&out, (i - 4) as u128) };
+        out.push(((d[i] as u32 + before as u32) % 256) as u8);
+        i += 1;
+    }
+    out
+}

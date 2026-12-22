@@ -1,0 +1,33 @@
+-- Copyright 2026 The image-webp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The arithmetic of codes in lossless WebP (the WebP lossless bitstream specification, sections 5.2.2 and 5.2.3).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≤◌
+
+-- The extra bits that follow a length or distance prefix code.
+abbrev pub extra_bits : ℕ → ℕ
+extra_bits code = cond (ltb code 4) 0 ((code - 2) / 2)
+
+-- The value of a prefix code with the number in its extra bits: 1 to 4 for the first four codes, and for the others
+-- 2 or 3 times a power of two, plus the extra bits and one.
+abbrev pub prefix_value : ℕ → ℕ → ℕ
+prefix_value code bits = cond (ltb code 4) (code + 1) ((2 + code % 2) * 2 ^ extra_bits code + bits + 1)
+
+-- A distance code's distance in pixels. Codes above 120 are the distance plus 120. Codes 1 to 120 name an offset in
+-- the plane, `dx + 8` and `dy` from the specification's table, in an image w pixels wide. A distance below 1 is 1.
+abbrev pub distance : ℕ → ℕ → ℕ → ℕ → ℕ
+distance w code dx8 dy =
+    cond (ltb 120 code) (code - 120) (let v = dy * w + dx8 in cond (leb 9 v) (v - 8) 1)
+
+-- The slot of a color in a cache of 2 ^ bits colors: the color as a 32-bit word, alpha highest and blue lowest, times
+-- 0x1e35a7bd modulo 2 ^ 32, shifted right by 32 - bits.
+abbrev pub cache_index : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+cache_index r g b a bits = (0x1e35a7bd * (a * 16777216 + r * 65536 + g * 256 + b)) % 4294967296 / 2 ^ (32 - bits)
+
+-- Blocks of 2 ^ bits pixels across n pixels.
+abbrev pub subsample : ℕ → ℕ → ℕ
+subsample n bits = (n + 2 ^ bits - 1) / 2 ^ bits
